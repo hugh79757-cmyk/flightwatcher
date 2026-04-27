@@ -1,0 +1,16 @@
+{
+  "routes": [
+    {
+      "name": "인천 → 도쿄",
+      "origin": "ICN",
+      "destination": "TYO",
+      "threshold": 150000
+    },
+    {
+      "name": "인천 → 방콕",
+      "origin": "ICN",
+      "destination": "BKK",
+      "threshold": 300000
+    }
+  ]
+}
