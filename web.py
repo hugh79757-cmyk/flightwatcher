@@ -7,6 +7,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+MARKER = os.getenv("TRAVELPAYOUTS_MARKER", "")
+
 CITY_IMAGES = {}
 
 CITY_KO = {
@@ -66,7 +68,8 @@ def build_html():
                         best_price = p
                         best_airline = data[0].get("airline", "")
                         best_date = data[0].get("departure_at", "")[:10]
-                        best_link = "https://www.aviasales.com" + data[0].get("link", "")
+                        raw_link = data[0].get("link", "")
+                        best_link = f"https://www.aviasales.com{raw_link}?marker={MARKER}"
             except Exception:
                 pass
 

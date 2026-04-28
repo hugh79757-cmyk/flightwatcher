@@ -1,7 +1,12 @@
 import json
+import os
 from datetime import datetime
 from api import get_cheapest_prices
+from dotenv import load_dotenv
 from notifier import send_telegram
+load_dotenv()
+
+MARKER = os.getenv("TRAVELPAYOUTS_MARKER", "")
 
 def load_routes():
     with open("routes.json", "r", encoding="utf-8") as f:
@@ -38,7 +43,8 @@ def check_prices():
                 price = cheapest.get("price", 0)
                 airline = cheapest.get("airline", "N/A")
                 departure = cheapest.get("departure_at", "N/A")[:10]
-                link = "https://www.aviasales.com" + cheapest.get("link", "")
+                raw_link = cheapest.get("link", "")
+                link = f"https://www.aviasales.com{raw_link}?marker={MARKER}"
 
                 print(f"✈️  {route['name']} ({month})")
                 print(f"   최저가: {price:,}원 | 항공사: {airline} | 출발: {departure}")
