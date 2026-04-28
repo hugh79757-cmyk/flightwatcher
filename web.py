@@ -1,8 +1,11 @@
 import json
+import urllib.parse
+import json as _json
 import os
 from datetime import datetime
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from api import get_cheapest_prices, get_price_calendar, get_pexels_image
+from history import get_history, init_db
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -26,8 +29,17 @@ CITY_EN = {
 }
 
 def load_routes():
-    with open("routes.json", "r", encoding="utf-8") as f:
+    project_dir = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(project_dir, "routes.json")
+    with open(path, "r", encoding="utf-8") as f:
         return json.load(f)["routes"]
+
+
+def save_routes(routes):
+    project_dir = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(project_dir, "routes.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"routes": routes}, f, ensure_ascii=False, indent=2)
 
 def next_month_str(now):
     if now.month == 12:
@@ -45,6 +57,87 @@ def build_html():
     now = datetime.now()
     months = [now.strftime("%Y-%m"), next_month_str(now)]
     hero_image = get_pexels_image("airplane sky travel")
+
+
+
+    # 그래프 카드 생성
+    init_db()
+    graph_cards = ""
+    for route in routes:
+        hist = get_history(route["origin"], route["destination"], limit=30)
+        if len(hist) < 2:
+            continue
+        labels = _json.dumps([row[0][:16] for row in hist])
+        prices = _json.dumps([row[1] for row in hist])
+        threshold = route.get("threshold", 0)
+        canvas_id = f"chart_{route['origin']}_{route['destination']}"
+        graph_cards += f"""
+        <div style='background:rgba(255,255,255,0.04);border-radius:20px;padding:24px;
+                    border:1px solid rgba(255,255,255,0.08);'>
+          <div style='font-size:1rem;font-weight:600;margin-bottom:16px;
+                      color:rgba(255,255,255,0.85)'>{route['name']}</div>
+          <canvas id='{canvas_id}' height='120'></canvas>
+          <script>
+          (function(){{
+            var ctx = document.getElementById('{canvas_id}').getContext('2d');
+            new Chart(ctx, {{
+              type: 'line',
+              data: {{
+                labels: {labels},
+                datasets: [{{
+                  label: '최저가(원)',
+                  data: {prices},
+                  borderColor: '#4fc3f7',
+                  backgroundColor: 'rgba(79,195,247,0.08)',
+                  borderWidth: 2,
+                  pointRadius: 3,
+                  pointBackgroundColor: '#4fc3f7',
+                  tension: 0.3,
+                  fill: true
+                }},{{
+                  label: '임계값',
+                  data: Array({len(hist)}).fill({threshold}),
+                  borderColor: 'rgba(255,107,107,0.6)',
+                  borderWidth: 1,
+                  borderDash: [6,4],
+                  pointRadius: 0,
+                  fill: false
+                }}]
+              }},
+              options: {{
+                plugins: {{ legend: {{ labels: {{ color: 'rgba(255,255,255,0.6)', font: {{ size: 11 }} }} }} }},
+                scales: {{
+                  x: {{ ticks: {{ color: 'rgba(255,255,255,0.35)', font: {{ size: 10 }}, maxTicksLimit: 6 }},
+                         grid: {{ color: 'rgba(255,255,255,0.05)' }} }},
+                  y: {{ ticks: {{ color: 'rgba(255,255,255,0.5)', font: {{ size: 11 }},
+                                  callback: function(v){{ return v.toLocaleString()+'원'; }} }},
+                         grid: {{ color: 'rgba(255,255,255,0.07)' }} }}
+                }}
+              }}
+            }});
+          }})();
+          </script>
+        </div>"""
+
+    # 관리 테이블 행 생성
+    route_rows = ""
+    for i, r in enumerate(routes):
+        route_rows += f"""
+        <tr style='border-bottom:1px solid rgba(255,255,255,0.07)'>
+          <td style='padding:10px 8px'>{r['name']}</td>
+          <td style='padding:10px 8px'>{r['origin']}</td>
+          <td style='padding:10px 8px'>{r['destination']}</td>
+          <td style='padding:10px 8px;text-align:right'>{r.get('threshold',0):,}</td>
+          <td style='padding:10px 8px;text-align:center'>
+            <form method='POST' action='/delete' style='margin:0'>
+              <input type='hidden' name='index' value='{i}'>
+              <button type='submit'
+                style='background:rgba(255,80,80,0.7);border:none;border-radius:6px;color:#fff;padding:4px 12px;cursor:pointer;font-size:0.8rem'>
+                삭제
+              </button>
+            </form>
+          </td>
+        </tr>"""
 
     cards_html = ""
     for route in routes:
@@ -106,6 +199,7 @@ def build_html():
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>✈️ FlightWatcher</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;600;700&display=swap');
 
@@ -296,12 +390,76 @@ def build_html():
   </div>
 </div>
 
+
+
+<div class="container" style="padding-top:0">
+  <div class="section-title">📈 가격 히스토리</div>
+  <div class="grid" id="graph-grid">
+    {graph_cards}
+  </div>
+</div>
+
+<div class="container" style="padding-top:0">
+  <div class="section-title">⚙️ 노선 관리</div>
+
+  <!-- 노선 목록 + 삭제 -->
+  <div style="margin-bottom:32px">
+    <table style="width:100%;border-collapse:collapse;color:#fff;font-size:0.9rem">
+      <thead>
+        <tr style="border-bottom:1px solid rgba(255,255,255,0.15)">
+          <th style="text-align:left;padding:10px 8px">노선</th>
+          <th style="text-align:left;padding:10px 8px">출발</th>
+          <th style="text-align:left;padding:10px 8px">도착</th>
+          <th style="text-align:right;padding:10px 8px">임계값(원)</th>
+          <th style="text-align:center;padding:10px 8px">삭제</th>
+        </tr>
+      </thead>
+      <tbody>
+        {route_rows}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- 노선 추가 폼 -->
+  <div style="background:rgba(255,255,255,0.05);border-radius:16px;padding:24px;border:1px solid rgba(255,255,255,0.1)">
+    <div style="font-size:1rem;font-weight:600;margin-bottom:16px;color:rgba(255,255,255,0.85)">➕ 노선 추가</div>
+    <form method="POST" action="/add" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label style="font-size:0.75rem;color:rgba(255,255,255,0.5)">노선명</label>
+        <input name="name" placeholder="인천 → 파리" required
+          style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:10px 14px;color:#fff;font-size:0.9rem;width:160px">
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label style="font-size:0.75rem;color:rgba(255,255,255,0.5)">출발 IATA</label>
+        <input name="origin" placeholder="ICN" maxlength="3" required
+          style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:10px 14px;color:#fff;font-size:0.9rem;width:90px;text-transform:uppercase">
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label style="font-size:0.75rem;color:rgba(255,255,255,0.5)">도착 IATA</label>
+        <input name="destination" placeholder="CDG" maxlength="3" required
+          style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:10px 14px;color:#fff;font-size:0.9rem;width:90px;text-transform:uppercase">
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label style="font-size:0.75rem;color:rgba(255,255,255,0.5)">임계값 (원)</label>
+        <input name="threshold" type="number" placeholder="500000" required
+          style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:10px 14px;color:#fff;font-size:0.9rem;width:130px">
+      </div>
+      <button type="submit"
+        style="padding:10px 24px;background:#4fc3f7;color:#000;border:none;border-radius:8px;font-size:0.9rem;font-weight:700;cursor:pointer;height:42px">
+        추가
+      </button>
+    </form>
+  </div>
+</div>
+
 <footer>
   Powered by Travelpayouts &amp; Pexels &nbsp;|&nbsp; FlightWatcher
 </footer>
 
 </body>
 </html>"""
+    html = html.replace("{route_rows}", route_rows)
+    html = html.replace("{graph_cards}", graph_cards)
     return html
 
 
@@ -312,6 +470,45 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-type", "text/html; charset=utf-8")
         self.end_headers()
         self.wfile.write(html.encode("utf-8"))
+
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length).decode("utf-8")
+        params = urllib.parse.parse_qs(body)
+
+        project_dir = os.path.dirname(os.path.abspath(__file__))
+        routes_path = os.path.join(project_dir, "routes.json")
+
+        with open(routes_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        routes = data["routes"]
+
+        if self.path == "/add":
+            name = params.get("name", [""])[0].strip()
+            origin = params.get("origin", [""])[0].strip().upper()
+            destination = params.get("destination", [""])[0].strip().upper()
+            threshold = int(params.get("threshold", ["0"])[0].strip())
+            if name and origin and destination:
+                routes.append({
+                    "name": name,
+                    "origin": origin,
+                    "destination": destination,
+                    "threshold": threshold
+                })
+                save_routes(routes)
+                print(f"✅ 노선 추가: {name} ({origin}→{destination})")
+
+        elif self.path == "/delete":
+            idx = int(params.get("index", [-1])[0])
+            if 0 <= idx < len(routes):
+                removed = routes.pop(idx)
+                save_routes(routes)
+                print(f"🗑️  노선 삭제: {removed['name']}")
+
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.end_headers()
 
     def log_message(self, format, *args):
         print(f"[{datetime.now().strftime('%H:%M:%S')}] {args[0]} {args[1]}")

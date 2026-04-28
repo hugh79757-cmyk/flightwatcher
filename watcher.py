@@ -4,7 +4,9 @@ from datetime import datetime
 from api import get_cheapest_prices
 from dotenv import load_dotenv
 from notifier import send_telegram
+from history import save_price, init_db
 load_dotenv()
+init_db()
 
 MARKER = os.getenv("TRAVELPAYOUTS_MARKER", "")
 
@@ -48,6 +50,7 @@ def check_prices():
 
                 print(f"✈️  {route['name']} ({month})")
                 print(f"   최저가: {price:,}원 | 항공사: {airline} | 출발: {departure}")
+                save_price(route["origin"], route["destination"], price, airline, departure)
 
                 if price <= route.get("threshold", 999999999):
                     message = (
